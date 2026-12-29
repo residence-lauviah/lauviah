@@ -44,13 +44,20 @@ function appliquerTheme(t){ document.documentElement.setAttribute('data-theme', 
 function choixTheme(){ const t = document.documentElement.getAttribute('data-theme'); return `<div class="pilules" role="group" aria-label="Thème"><button data-act="theme" data-id="noir" class="${t==='noir'?'on':''}">Noir</button><button data-act="theme" data-id="clair" class="${t==='clair'?'on':''}">Clair</button></div>`; }
 
 /* ───── Échanges avec le serveur (un seul aller-retour par action) ───── */
+let ENCOURS = 0;
 async function appel(fn, ...args){
   let rep;
+  const actif = document.activeElement, bouton = actif && actif.tagName === 'BUTTON' && !actif.disabled ? actif : null;
+  if (bouton){ bouton.disabled = true; bouton.classList.add('charge'); }
+  ENCOURS++; document.body.classList.add('occupe');
   try {
     const r = await fetch(API, {method:'POST', headers:{'Content-Type':'text/plain;charset=utf-8'}, body: JSON.stringify({f: fn, a: args})});
     rep = await r.json();
   } catch(e){
     throw new Error(navigator.onLine === false ? 'Pas de connexion internet. Réessayez quand le réseau revient.' : 'Le serveur ne répond pas. Réessayez dans un instant.');
+  } finally {
+    if (bouton){ bouton.disabled = false; bouton.classList.remove('charge'); }
+    if (--ENCOURS <= 0){ ENCOURS = 0; document.body.classList.remove('occupe'); }
   }
   if (rep.D){ ETAT.D = rep.D; ETAT.frais = true; garderDonnees(); }
   if (rep.ok) return rep.r;
@@ -155,6 +162,7 @@ function vueBienvenue(){
 
 /* ───── Démarrage : l'écran s'affiche tout de suite avec les dernières données, puis se met à jour ───── */
 async function demarrer(accueil){
+  if (accueil && ETAT.frais && ETAT.D && ETAT.D.utilisateur){ ETAT.frais = false; ETAT.vu = Date.now(); vueBienvenue(); setTimeout(lancer, 450); return; }
   const cache = accueil ? null : lireDonnees();
   if (cache && cache.utilisateur){ ETAT.D = cache; lancer(); }
   else if (accueil) vueBienvenue();
@@ -168,12 +176,16 @@ async function demarrer(accueil){
   }
   synchro('ok');
   if (cache && cache.utilisateur){ if (!$('#modal')) afficher(true); else cadreAvatar(); return; }
-  setTimeout(lancer, accueil ? Math.max(0, 750 - (Date.now() - t0)) : 0);
+  setTimeout(lancer, accueil ? Math.max(0, 450 - (Date.now() - t0)) : 0);
 }
-function lancer(){ if (!ETAT.planDebut || ETAT.planDebut < plusJours(ETAT.D.aujourdhui, -60)) ETAT.planDebut = ETAT.D.aujourdhui; cadre(); afficher(); }
+function lancer(){
+  if (!ETAT.planDebut || ETAT.planDebut < plusJours(ETAT.D.aujourdhui, -60)) ETAT.planDebut = ETAT.D.aujourdhui;
+  cadre(); afficher();
+  // L'équipe est préparée en arrière-plan : l'écran s'ouvrira tout de suite.
+  if (peut('comptes') && !ETAT.cache.comptes) setTimeout(() => appel('listerComptes', ETAT.jeton).then(L => { ETAT.cache.comptes = L; }).catch(() => {}), 1200);
+}
 
 async function rafraichir(){
-  ETAT.bord = {};
   if (ETAT.frais){ ETAT.frais = false; afficher(true); return; }
   synchro('encours');
   try { ETAT.D = await appel('chargerDonnees', ETAT.jeton); ETAT.vu = Date.now(); garderDonnees(); synchro('ok'); afficher(true); }
@@ -281,6 +293,7 @@ document.addEventListener('click', e => {
     planAuj: () => { ETAT.planDebut = ETAT.D.aujourdhui; afficher(true); },
     reset: resetMdp, nouveauCompte: formNouveauCompte, modifierCompte: () => formModifierCompte(id), supprimerCompte: () => supprimerCompte(id),
     photoCompte: () => choisirPhoto(id), ongletEquipe: () => { ETAT.ongletEquipe = id; afficher(true); },
+    actualiser: () => executer(appel('actualiser', ETAT.jeton), 'Données relues depuis la feuille Google.'),
     cloture: formCloture, versement: () => formMouvement('Versement'), fond: () => formMouvement('Fond initial'),
     confirmerCaisse: () => executer(appel('confirmerCaisse', ETAT.jeton, id), 'Caisse confirmée.'),
     nouvelleDepense: formDepense, depense: detailDepense, depJours: () => { ETAT.depJours = Number(id); afficher(true); },
@@ -682,20 +695,291 @@ function formReglerPanne(id){
 
 /* ───── Tableau de bord ───── */
 const PERIODES = [['mois','Ce mois'],['7j','7 jours'],['30j','30 jours'],['mois_precedent','Mois dernier']];
-async function vBord(m){
+const BORD = (function(){
+  let D = null;
+const OBJETS_PAIEMENT = ['Acompte', 'Solde', 'Supplément', 'Autre'];
+const CATEGORIES = ['Électricité (recharge compteur)', 'Eau', 'Internet', 'Carburant groupe', 'Produits ménage et accueil',
+  'Linge', 'Entretien et réparations', 'Salaires', 'CNSS', 'Taxe de nuitée reversée', 'Commission plateforme',
+  'Publicité', 'Autre'];
+function n_(v) {
+  const x = Number(String(v === undefined || v === null ? '' : v).replace(/\s/g, '').replace(',', '.'));
+  return isNaN(x) ? 0 : x;
+}
+function nbJours_(a, b) {
+  return Math.round((Date.parse(b + 'T00:00:00Z') - Date.parse(a + 'T00:00:00Z')) / 86400000);
+}
+function ajouterJours_(d, n) {
+  return new Date(Date.parse(d + 'T00:00:00Z') + n * 86400000).toISOString().slice(0, 10);
+}
+function dateValide_(d) { return /^\d{4}-\d{2}-\d{2}$/.test(String(d)) && !isNaN(Date.parse(d + 'T00:00:00Z')); }
+
+function prochainId_(ids, prefixe, largeur) {
+  let max = 0;
+  ids.forEach(function (i) {
+    const m = String(i).match(/(\d+)$/);
+    if (m) max = Math.max(max, Number(m[1]));
+  });
+  return prefixe + String(max + 1).padStart(largeur, '0');
+}
+function fr_(d) { d = String(d || ''); return d.length >= 10 ? d.slice(8, 10) + '/' + d.slice(5, 7) + '/' + d.slice(0, 4) : d; }
+
+function statistiques_(debut, fin) {
+  if (!dateValide_(debut) || !dateValide_(fin) || fin < debut) throw new Error('Période invalide.');
+  const jours = nbJours_(debut, fin) + 1;
+  if (jours > 92) throw new Error('Période trop longue (92 jours au maximum).');
+  const finExcl = ajouterJours_(fin, 1), auj = aujourdhui_();
+  const dans = function (d) { return d >= debut && d <= fin; };
+  const logs = lire_('Logements').filter(function (l) { return l.actif !== 'NON'; });
+  const resas = lire_('Reservations').filter(function (r) { return r.statut !== 'Annulée'; });
+  const encs = lire_('Encaissements');
+  const deps = lire_('Depenses').filter(function (d) { return d.statut !== 'Annulée'; });
+  const caisse = lire_('Caisse'), menage = lire_('Menage'), pannes = lire_('Pannes');
+  const liste = [];
+  for (let i = 0; i < jours; i++) liste.push(ajouterJours_(debut, i));
+
+  let nuits = 0, ca = 0, taxeDue = 0;
+  const parLog = {}, carte = {}, parCanal = {};
+  logs.forEach(function (l) {
+    parLog[l.code] = { code: l.code, type: l.type, nuits: 0, ca: 0, electricite: 0 };
+    carte[l.code] = liste.map(function () { return ''; });
+  });
+  resas.forEach(function (r) {
+    const nTot = n_(r.nuits) || nbJours_(r.arrivee, r.depart);
+    const a = r.arrivee > debut ? r.arrivee : debut;
+    const b = r.depart < finExcl ? r.depart : finExcl;
+    const n = Math.max(0, nbJours_(a, b));
+    if (!n || !nTot) return;
+    const ht = (n_(r.total) - n_(r.taxe)) / nTot;
+    nuits += n; ca += ht * n; taxeDue += n_(r.taxe) / nTot * n;
+    if (parLog[r.logement]) { parLog[r.logement].nuits += n; parLog[r.logement].ca += ht * n; }
+    const k = r.canal || 'Autre';
+    if (!parCanal[k]) parCanal[k] = { canal: k, reservations: 0, nuits: 0 };
+    parCanal[k].nuits += n;
+    if (dans(r.arrivee)) parCanal[k].reservations++;
+    if (carte[r.logement]) liste.forEach(function (j, i) {
+      if (j >= r.arrivee && j < r.depart) carte[r.logement][i] = r.statut === 'Réservée' ? 'R' : 'O';
+    });
+  });
+
+  const serie = liste.map(function () { return 0; });
+  let encaisse = 0;
+  const annules = [];
+  encs.forEach(function (e) {
+    if (!dans(e.date)) return;
+    if (e.statut === 'Annulé') { annules.push(e.numero + ' (' + fmt_(e.montant) + ' FCFA)'); return; }
+    if (OBJETS_PAIEMENT.indexOf(e.objet) < 0) return;
+    encaisse += n_(e.montant);
+    serie[nbJours_(debut, e.date)] += n_(e.montant);
+  });
+  let cautions = 0;
+  resas.forEach(function (r) { if (r.depart_fait_le && dans(r.depart_fait_le.slice(0, 10))) cautions += n_(r.caution_retenue); });
+
+  let depenses = 0, taxeReversee = 0;
+  const parCat = {};
+  deps.forEach(function (d) {
+    if (!dans(d.date)) return;
+    const m = n_(d.montant);
+    depenses += m;
+    parCat[d.categorie] = (parCat[d.categorie] || 0) + m;
+    if (d.categorie === 'Taxe de nuitée reversée') taxeReversee += m;
+    if (d.categorie === CATEGORIES[0] && parLog[d.logement]) parLog[d.logement].electricite += m;
+  });
+
+  const alertes = [];
+  resas.forEach(function (r) {
+    const reste = n_(r.total) - paye_(encs, r.id);
+    if (reste > 0 && (r.statut === 'En séjour' || (r.statut === 'Terminée' && r.depart_fait_le && dans(r.depart_fait_le.slice(0, 10))))) {
+      alertes.push({ niveau: 'haut', texte: r.logement + ' — ' + r.client_nom + ' : reste ' + fmt_(reste) + ' FCFA à payer' + (r.statut === 'Terminée' ? ' (client parti)' : '') });
+    }
+    if (r.statut === 'Réservée' && r.arrivee < auj) alertes.push({ niveau: 'moyen', texte: r.logement + ' — ' + r.client_nom + ' : arrivée du ' + fr_(r.arrivee) + ' pas enregistrée' });
+  });
+  if (annules.length) alertes.push({ niveau: 'moyen', texte: annules.length + ' reçu(s) annulé(s) : ' + annules.join(', ') });
+  menage.forEach(function (m) {
+    if (m.constat !== 'Utilisé' || !dans(m.date)) return;
+    const veille = ajouterJours_(m.date, -1);
+    const couvert = resas.some(function (r) {
+      return r.logement === m.logement && r.statut !== 'Réservée' && ((veille >= r.arrivee && veille < r.depart) || (m.date >= r.arrivee && m.date <= r.depart));
+    });
+    if (!couvert) alertes.push({ niveau: 'haut', texte: m.logement + ' trouvé utilisé le ' + fr_(m.date) + ' sans réservation' });
+  });
+  caisse.forEach(function (c) {
+    if (c.type !== 'Clôture') return;
+    if (dans(c.date) && n_(c.ecart) !== 0) alertes.push({ niveau: 'haut', texte: 'Écart de caisse le ' + fr_(c.date) + ' : ' + fmt_(c.ecart) + ' FCFA' + (c.commentaire ? ' (' + c.commentaire + ')' : '') });
+    if (c.statut === 'À confirmer' && c.date < auj) alertes.push({ niveau: 'moyen', texte: 'Caisse du ' + fr_(c.date) + ' pas confirmée par une deuxième personne' });
+  });
+  deps.forEach(function (d) {
+    if (d.statut === 'À contrôler') alertes.push({ niveau: 'moyen', texte: 'Dépense à contrôler : ' + d.categorie + ' — ' + fmt_(d.montant) + ' FCFA (' + d.id + ')' });
+  });
+  pannes.forEach(function (p) {
+    if (p.statut === 'Ouverte' && p.urgence === 'Bloquante') alertes.push({ niveau: 'haut', texte: 'Panne bloquante ' + p.logement + ' : ' + p.description });
+  });
+
+  const recettes = encaisse + cautions;
+  return {
+    debut: debut, fin: fin, jours: jours, nbLogements: logs.length, nuits: nuits,
+    occupation: logs.length ? nuits / (logs.length * jours) : 0,
+    ca: Math.round(ca), prixMoyen: nuits ? Math.round(ca / nuits) : 0,
+    encaisse: encaisse, cautions: cautions, recettes: recettes, depenses: depenses, benefice: recettes - depenses,
+    taxeDue: Math.round(taxeDue), taxeReversee: taxeReversee,
+    liste: liste, serie: serie,
+    carte: logs.map(function (l) { return { code: l.code, cases: carte[l.code] }; }),
+    parLogement: logs.map(function (l) {
+      const p = parLog[l.code];
+      return { code: p.code, type: p.type, nuits: p.nuits, taux: p.nuits / jours, ca: Math.round(p.ca), electricite: p.electricite,
+        elecParNuit: p.nuits ? Math.round(p.electricite / p.nuits) : 0 };
+    }),
+    parCanal: Object.keys(parCanal).map(function (k) { return parCanal[k]; }).sort(function (a, b) { return b.nuits - a.nuits; }),
+    parCategorie: Object.keys(parCat).map(function (k) { return { categorie: k, montant: parCat[k] }; }).sort(function (a, b) { return b.montant - a.montant; }),
+    alertes: alertes
+  };
+}
+function fmt_(n) { const v = Math.round(n_(n)); return (v < 0 ? '-' : '') + String(Math.abs(v)).replace(/\B(?=(\d{3})+(?!\d))/g, ' '); }
+
+function texteRapport_(s) {
+  const fr = function (d) { return d.slice(8) + '/' + d.slice(5, 7) + '/' + d.slice(0, 4); };
+  return 'Résidence Lauviah — du ' + fr(s.debut) + ' au ' + fr(s.fin) + '\n\n' +
+    'Taux d\'occupation : ' + Math.round(s.occupation * 100) + ' % (' + s.nuits + ' nuits vendues)\n' +
+    'Prix moyen par nuit : ' + fmt_(s.prixMoyen) + ' FCFA\n' +
+    'Recettes encaissées : ' + fmt_(s.recettes) + ' FCFA\n' +
+    'Dépenses : ' + fmt_(s.depenses) + ' FCFA\n' +
+    'Bénéfice : ' + fmt_(s.benefice) + ' FCFA\n' +
+    'Taxe de nuitée due : ' + fmt_(s.taxeDue) + ' FCFA (reversée : ' + fmt_(s.taxeReversee) + ' FCFA)\n\n' +
+    'Alertes :\n' + (s.alertes.length ? s.alertes.map(function (a) { return '- ' + a.texte; }).join('\n') : '- Aucune');
+}
+function statistiques_(debut, fin) {
+  if (!dateValide_(debut) || !dateValide_(fin) || fin < debut) throw new Error('Période invalide.');
+  const jours = nbJours_(debut, fin) + 1;
+  if (jours > 92) throw new Error('Période trop longue (92 jours au maximum).');
+  const finExcl = ajouterJours_(fin, 1), auj = aujourdhui_();
+  const dans = function (d) { return d >= debut && d <= fin; };
+  const logs = lire_('Logements').filter(function (l) { return l.actif !== 'NON'; });
+  const resas = lire_('Reservations').filter(function (r) { return r.statut !== 'Annulée'; });
+  const encs = lire_('Encaissements');
+  const deps = lire_('Depenses').filter(function (d) { return d.statut !== 'Annulée'; });
+  const caisse = lire_('Caisse'), menage = lire_('Menage'), pannes = lire_('Pannes');
+  const liste = [];
+  for (let i = 0; i < jours; i++) liste.push(ajouterJours_(debut, i));
+
+  let nuits = 0, ca = 0, taxeDue = 0;
+  const parLog = {}, carte = {}, parCanal = {};
+  logs.forEach(function (l) {
+    parLog[l.code] = { code: l.code, type: l.type, nuits: 0, ca: 0, electricite: 0 };
+    carte[l.code] = liste.map(function () { return ''; });
+  });
+  resas.forEach(function (r) {
+    const nTot = n_(r.nuits) || nbJours_(r.arrivee, r.depart);
+    const a = r.arrivee > debut ? r.arrivee : debut;
+    const b = r.depart < finExcl ? r.depart : finExcl;
+    const n = Math.max(0, nbJours_(a, b));
+    if (!n || !nTot) return;
+    const ht = (n_(r.total) - n_(r.taxe)) / nTot;
+    nuits += n; ca += ht * n; taxeDue += n_(r.taxe) / nTot * n;
+    if (parLog[r.logement]) { parLog[r.logement].nuits += n; parLog[r.logement].ca += ht * n; }
+    const k = r.canal || 'Autre';
+    if (!parCanal[k]) parCanal[k] = { canal: k, reservations: 0, nuits: 0 };
+    parCanal[k].nuits += n;
+    if (dans(r.arrivee)) parCanal[k].reservations++;
+    if (carte[r.logement]) liste.forEach(function (j, i) {
+      if (j >= r.arrivee && j < r.depart) carte[r.logement][i] = r.statut === 'Réservée' ? 'R' : 'O';
+    });
+  });
+
+  const serie = liste.map(function () { return 0; });
+  let encaisse = 0;
+  const annules = [];
+  encs.forEach(function (e) {
+    if (!dans(e.date)) return;
+    if (e.statut === 'Annulé') { annules.push(e.numero + ' (' + fmt_(e.montant) + ' FCFA)'); return; }
+    if (OBJETS_PAIEMENT.indexOf(e.objet) < 0) return;
+    encaisse += n_(e.montant);
+    serie[nbJours_(debut, e.date)] += n_(e.montant);
+  });
+  let cautions = 0;
+  resas.forEach(function (r) { if (r.depart_fait_le && dans(r.depart_fait_le.slice(0, 10))) cautions += n_(r.caution_retenue); });
+
+  let depenses = 0, taxeReversee = 0;
+  const parCat = {};
+  deps.forEach(function (d) {
+    if (!dans(d.date)) return;
+    const m = n_(d.montant);
+    depenses += m;
+    parCat[d.categorie] = (parCat[d.categorie] || 0) + m;
+    if (d.categorie === 'Taxe de nuitée reversée') taxeReversee += m;
+    if (d.categorie === CATEGORIES[0] && parLog[d.logement]) parLog[d.logement].electricite += m;
+  });
+
+  const alertes = [];
+  resas.forEach(function (r) {
+    const reste = n_(r.total) - paye_(encs, r.id);
+    if (reste > 0 && (r.statut === 'En séjour' || (r.statut === 'Terminée' && r.depart_fait_le && dans(r.depart_fait_le.slice(0, 10))))) {
+      alertes.push({ niveau: 'haut', texte: r.logement + ' — ' + r.client_nom + ' : reste ' + fmt_(reste) + ' FCFA à payer' + (r.statut === 'Terminée' ? ' (client parti)' : '') });
+    }
+    if (r.statut === 'Réservée' && r.arrivee < auj) alertes.push({ niveau: 'moyen', texte: r.logement + ' — ' + r.client_nom + ' : arrivée du ' + fr_(r.arrivee) + ' pas enregistrée' });
+  });
+  if (annules.length) alertes.push({ niveau: 'moyen', texte: annules.length + ' reçu(s) annulé(s) : ' + annules.join(', ') });
+  menage.forEach(function (m) {
+    if (m.constat !== 'Utilisé' || !dans(m.date)) return;
+    const veille = ajouterJours_(m.date, -1);
+    const couvert = resas.some(function (r) {
+      return r.logement === m.logement && r.statut !== 'Réservée' && ((veille >= r.arrivee && veille < r.depart) || (m.date >= r.arrivee && m.date <= r.depart));
+    });
+    if (!couvert) alertes.push({ niveau: 'haut', texte: m.logement + ' trouvé utilisé le ' + fr_(m.date) + ' sans réservation' });
+  });
+  caisse.forEach(function (c) {
+    if (c.type !== 'Clôture') return;
+    if (dans(c.date) && n_(c.ecart) !== 0) alertes.push({ niveau: 'haut', texte: 'Écart de caisse le ' + fr_(c.date) + ' : ' + fmt_(c.ecart) + ' FCFA' + (c.commentaire ? ' (' + c.commentaire + ')' : '') });
+    if (c.statut === 'À confirmer' && c.date < auj) alertes.push({ niveau: 'moyen', texte: 'Caisse du ' + fr_(c.date) + ' pas confirmée par une deuxième personne' });
+  });
+  deps.forEach(function (d) {
+    if (d.statut === 'À contrôler') alertes.push({ niveau: 'moyen', texte: 'Dépense à contrôler : ' + d.categorie + ' — ' + fmt_(d.montant) + ' FCFA (' + d.id + ')' });
+  });
+  pannes.forEach(function (p) {
+    if (p.statut === 'Ouverte' && p.urgence === 'Bloquante') alertes.push({ niveau: 'haut', texte: 'Panne bloquante ' + p.logement + ' : ' + p.description });
+  });
+
+  const recettes = encaisse + cautions;
+  return {
+    debut: debut, fin: fin, jours: jours, nbLogements: logs.length, nuits: nuits,
+    occupation: logs.length ? nuits / (logs.length * jours) : 0,
+    ca: Math.round(ca), prixMoyen: nuits ? Math.round(ca / nuits) : 0,
+    encaisse: encaisse, cautions: cautions, recettes: recettes, depenses: depenses, benefice: recettes - depenses,
+    taxeDue: Math.round(taxeDue), taxeReversee: taxeReversee,
+    liste: liste, serie: serie,
+    carte: logs.map(function (l) { return { code: l.code, cases: carte[l.code] }; }),
+    parLogement: logs.map(function (l) {
+      const p = parLog[l.code];
+      return { code: p.code, type: p.type, nuits: p.nuits, taux: p.nuits / jours, ca: Math.round(p.ca), electricite: p.electricite,
+        elecParNuit: p.nuits ? Math.round(p.electricite / p.nuits) : 0 };
+    }),
+    parCanal: Object.keys(parCanal).map(function (k) { return parCanal[k]; }).sort(function (a, b) { return b.nuits - a.nuits; }),
+    parCategorie: Object.keys(parCat).map(function (k) { return { categorie: k, montant: parCat[k] }; }).sort(function (a, b) { return b.montant - a.montant; }),
+    alertes: alertes
+  };
+}
+function periode_(code, auj) {
+  if (code === '7j') return [ajouterJours_(auj, -6), auj];
+  if (code === '30j') return [ajouterJours_(auj, -29), auj];
+  if (code === 'mois_precedent') { const f = ajouterJours_(auj.slice(0, 8) + '01', -1); return [f.slice(0, 8) + '01', f]; }
+  return [auj.slice(0, 8) + '01', auj];
+}
+  function aujourdhui_(){ return D.aujourdhui; }
+  function lire_(nom){ return ({Logements: D.logements, Reservations: D.reservations, Encaissements: D.encaissements, Depenses: D.depenses, Caisse: D.caisse, Menage: D.menage, Pannes: D.pannes})[nom] || []; }
+  function paye_(encs, id){ const r = D.reservations.find(x => x.id === id); return r ? n_(r.paye) : 0; }
+  return function(code, donnees){
+    D = donnees;
+    const p = periode_(code, D.aujourdhui), s = statistiques_(p[0], p[1]);
+    const pf = ajouterJours_(p[0], -1), pd = ajouterJours_(pf, -(s.jours - 1)), prec = statistiques_(pd, pf);
+    s.precedent = {debut: pd, fin: pf, occupation: prec.occupation, recettes: prec.recettes, benefice: prec.benefice};
+    return s;
+  };
+})();
+function vBord(m){
   const pills = `<div class="pilules">${PERIODES.map(p => `<button data-act="periode" data-id="${p[0]}" class="${ETAT.periode === p[0] ? 'on' : ''}">${p[1]}</button>`).join('')}</div>`;
-  const per = ETAT.periode, deja = ETAT.bord[per];
-  const montrer = s => { m.innerHTML = rendreBord(s, pills); compteurs(); animerBarres(); requestAnimationFrame(() => requestAnimationFrame(() => { const c = $('#anneau-p'); if (c) c.style.strokeDashoffset = c.dataset.cible; })); };
-  if (deja) montrer(deja.s); else m.innerHTML = entete('Tableau de bord', 'Calcul en cours…', pills) + '<div class="carte"><p class="discret" style="margin:0">Chargement des chiffres…</p></div>';
-  if (deja && Date.now() - deja.t < 60000) return;
   try {
-    const s = await appel('tableauDeBord', ETAT.jeton, per);
-    ETAT.bord[per] = {s, t: Date.now()};
-    if (ETAT.page !== 'bord' || ETAT.periode !== per) return;
-    if (deja){ m.innerHTML = rendreBord(s, pills); return; }
+    const s = BORD(ETAT.periode, ETAT.D);
     m.innerHTML = rendreBord(s, pills); compteurs(); animerBarres();
     requestAnimationFrame(() => requestAnimationFrame(() => { const c = $('#anneau-p'); if (c) c.style.strokeDashoffset = c.dataset.cible; }));
-  } catch(e){ if (!deja) m.innerHTML = entete('Tableau de bord', '', pills) + `<div class="carte"><div class="msg err">${esc(e.message)}</div></div>`; }
+  } catch(e){ m.innerHTML = entete('Tableau de bord', '', pills) + `<div class="carte"><div class="msg err">${esc(e.message)}</div></div>`; }
 }
 
 function variation(a, b, enPoints){
@@ -844,7 +1128,8 @@ function rendreComptes(L){
   return `<div class="equipe">${tri.map(c => `<div class="membre ${c.actif === 'NON' ? 'inactif' : ''}"><div class="haut">${avatar(c, 'moyen')}<div style="min-width:0"><b>${esc(c.nom)}</b>${c.login === moi.login ? ' <span class="discret">(vous)</span>' : ''}<div class="discret">${esc(c.login)} · ${esc(POSTES[c.role] || c.role)}</div><div style="margin-top:4px">${ETATS_COMPTE(c)}</div></div></div>
     <div class="discret">${c.derniere_connexion ? 'Dernière connexion : ' + dateFr(c.derniere_connexion) + ' à ' + esc(c.derniere_connexion.slice(11)) : 'Jamais connecté'}</div>
     <div class="ligne"><button class="btn petit" data-act="modifierCompte" data-id="${esc(c.login)}"><i class="ti ti-pencil"></i>Modifier</button><button class="btn petit" data-act="photoCompte" data-id="${esc(c.login)}"><i class="ti ti-camera"></i>Photo</button>${c.login === moi.login ? '' : `<button class="btn petit" data-act="reset" data-id="${esc(c.login)}"><i class="ti ti-key"></i>Mot de passe</button><button class="btn rouge petit" data-act="supprimerCompte" data-id="${esc(c.login)}" aria-label="Supprimer le compte"><i class="ti ti-trash"></i></button>`}</div></div>`).join('')}</div>
-    <div class="carte" style="margin-top:14px"><p class="discret" style="margin:0">Nouvel employé : créez son compte, puis donnez-lui le mot de passe provisoire. Il choisit son propre mot de passe à la première connexion. S'il quitte la résidence, supprimez son compte : son historique est conservé.</p></div>`;
+    <div class="carte" style="margin-top:14px"><p class="discret" style="margin:0">Nouvel employé : créez son compte, puis donnez-lui le mot de passe provisoire. Il choisit son propre mot de passe à la première connexion. S'il quitte la résidence, supprimez son compte : son historique est conservé.</p>
+      <div class="ligne" style="margin-top:10px"><button class="btn petit fantome" data-act="actualiser"><i class="ti ti-refresh"></i>Relire la feuille Google</button><span class="discret">à utiliser seulement si quelqu'un a modifié la feuille à la main</span></div></div>`;
 }
 function rendreConnexions(L){
   const comptes = ETAT.cache.comptes || [];
