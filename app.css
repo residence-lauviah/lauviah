@@ -142,3 +142,45 @@ body.occupe::before{content:'';position:fixed;top:0;left:0;right:0;height:3px;z-
 .btn.or.charge::after{border-color:var(--sur-or) transparent var(--sur-or) transparent}
 @keyframes tourne{to{transform:rotate(360deg)}}
 .code4{font-size:26px;letter-spacing:.6em;text-align:center;font-variant-numeric:tabular-nums}
+/* ───── Version 2.3 : typographie Abadi et tableau de bord en couleurs ───── */
+@font-face{font-family:"Cabin";src:url(fonts/cabin.woff2) format("woff2");font-weight:400 700;font-display:swap;unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD}
+@font-face{font-family:"Cabin";src:url(fonts/cabin-ext.woff2) format("woff2");font-weight:400 700;font-display:swap;unicode-range:U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C0,U+2113,U+2C60-2C7F,U+A720-A7FF}
+:root{--police:"Abadi","Abadi MT","Abadi MT Std","Cabin",system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-serif;
+  --t-or:#C9A257;--t-ocre:#DE9A42;--t-bordeaux:#C25768;--t-sauge:#6FB394;--t-bleu:#5B9BE3;--t-ardoise:#8E98A6}
+[data-theme=clair]{--t-or:#9C7428;--t-ocre:#B0721F;--t-bordeaux:#9A3446;--t-sauge:#2F8A63;--t-bleu:#2F6DB5;--t-ardoise:#5E6773}
+html,body,button,input,select,textarea,.marque small{font-family:var(--police)}
+body{font-size:15.5px;letter-spacing:.005em}
+h1,h2,h3{font-family:var(--police);letter-spacing:-.005em}
+.val,.tableau td.montant,.planning td,.recu,.heat .t{font-variant-numeric:tabular-nums}
+/* Cartes chiffres : une teinte par sens (recettes, dépenses, bénéfice…) */
+.kpi{--t:var(--t-or);position:relative;overflow:hidden}
+.kpi::before{content:'';position:absolute;left:0;top:0;bottom:0;width:3px;background:var(--t)}
+.kpi-tete .puce{width:34px;height:34px;border-radius:10px;display:flex;align-items:center;justify-content:center;flex:none;background:color-mix(in srgb,var(--t) 17%,transparent)}.kpi-tete .puce i{font-size:19px;color:var(--t)}
+.kpi-tete span{font-size:12.5px}
+.kpi .val{font-size:26px;font-weight:600;color:var(--texte)}
+.kpi .val.baisse{color:var(--t-bordeaux)}
+.kpi.t-or{--t:var(--t-or)}.kpi.t-ocre{--t:var(--t-ocre)}.kpi.t-bordeaux{--t:var(--t-bordeaux)}.kpi.t-sauge{--t:var(--t-sauge)}.kpi.t-bleu{--t:var(--t-bleu)}.kpi.t-ardoise{--t:var(--t-ardoise)}
+@media(max-width:560px){.kpi .val{font-size:21px}}
+/* Anneau d'occupation */
+.anneau text{font-family:var(--police);font-variant-numeric:tabular-nums}
+.anneau .halo{opacity:0;transition:opacity 1.2s ease .5s}.anneau.plein .halo{opacity:.35}
+/* Courbe des recettes : elle se dessine */
+.courbe .rideau{transform-box:fill-box;transform-origin:left center;transform:scaleX(0);animation:rideau 1.6s cubic-bezier(.35,.6,.2,1) .15s forwards}
+@keyframes rideau{to{transform:scaleX(1)}}
+@keyframes pic{from{opacity:0;transform:scale(0)}to{opacity:1;transform:scale(1)}}
+/* Carte d'occupation : elle se révèle jour après jour */
+.heat .c{animation:case .35s ease both;animation-delay:calc(var(--i,0) * 22ms + 150ms)}
+.heat .c.O{background:linear-gradient(180deg,var(--or2),var(--or))}
+.heat .c.R{background:color-mix(in srgb,var(--t-bleu) 22%,transparent);outline:1px solid var(--t-bleu)}
+@keyframes case{from{opacity:0;transform:scaleY(.2)}to{opacity:1;transform:none}}
+/* Barres colorées selon le sujet */
+.barres.t-bleu .piste span{background:linear-gradient(90deg,color-mix(in srgb,var(--t-bleu) 60%,transparent),var(--t-bleu))}
+.barres.t-bordeaux .piste span{background:linear-gradient(90deg,color-mix(in srgb,var(--t-bordeaux) 60%,transparent),var(--t-bordeaux))}
+.barre .piste{height:10px}
+/* Alertes : un repère de couleur à gauche */
+.alerte{border-left:3px solid var(--t-or);padding-left:10px;border-radius:0 8px 8px 0;background:color-mix(in srgb,var(--t-or) 7%,transparent);margin:6px 0}
+.alerte.haut{border-left-color:var(--t-bordeaux);background:color-mix(in srgb,var(--t-bordeaux) 9%,transparent)}
+.alerte.haut i{color:var(--t-bordeaux)}
+@media(prefers-reduced-motion:reduce){.courbe .rideau{animation:none;transform:none}.heat .c{animation:none;opacity:1}.anneau circle.p{transition:none}.diapo img.on{animation:none}}
+.pic-point{position:absolute;width:11px;height:11px;margin:-5.5px 0 0 -5.5px;border-radius:50%;background:var(--or2);box-shadow:0 0 0 4px color-mix(in srgb,var(--or) 25%,transparent);opacity:0;animation:pic .5s cubic-bezier(.3,1.6,.5,1) 1.6s forwards;pointer-events:auto}
+@media(prefers-reduced-motion:reduce){.pic-point{animation:none;opacity:1}}

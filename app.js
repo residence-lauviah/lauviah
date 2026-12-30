@@ -239,7 +239,8 @@ function afficher(garderPosition){
 }
 
 function entete(titre, sous, actions){ return `<div class="entete"><div><h1>${titre}</h1>${sous ? `<div class="discret">${sous}</div>` : ''}</div>${actions ? `<div class="ligne">${actions}</div>` : ''}</div>`; }
-function kpi(lb, val, format, sous, icone, cls){ const f = format === 'fcfa' ? 'nb' : format; return `<div class="carte kpi"><div class="kpi-tete"><span>${lb}</span><i class="ti ${icone}" aria-hidden="true"></i></div><div class="val ${cls||''}"><span data-compte="${num(val)}" data-format="${f}">${formater(val, f)}</span>${format === 'fcfa' ? '<small class="unite"> FCFA</small>' : ''}</div>${sous ? `<div class="discret">${sous}</div>` : ''}</div>`; }
+const TEINTES = {'ti-trending-up':'or','ti-receipt':'or','ti-cash':'or','ti-wallet':'bordeaux','ti-coins':'sauge','ti-moon':'bleu','ti-bed':'bleu','ti-login':'sauge','ti-logout':'bleu','ti-building-bank':'ocre','ti-shield':'ardoise','ti-building':'ardoise','ti-tool':'bordeaux'};
+function kpi(lb, val, format, sous, icone, cls){ const f = format === 'fcfa' ? 'nb' : format; return `<div class="carte kpi t-${TEINTES[icone] || 'or'}"><div class="kpi-tete"><span>${lb}</span><span class="puce"><i class="ti ${icone}" aria-hidden="true"></i></span></div><div class="val ${cls||''}"><span data-compte="${num(val)}" data-format="${f}">${formater(val, f)}</span>${format === 'fcfa' ? '<small class="unite"> FCFA</small>' : ''}</div>${sous ? `<div class="discret">${sous}</div>` : ''}</div>`; }
 function formater(v, f){ return f === 'fcfa' ? fcfa(v) : f === 'pct' ? Math.round(num(v)) + ' %' : nbFr(v); }
 function compteurs(){
   if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
@@ -981,7 +982,7 @@ function vBord(m){
   try {
     const s = BORD(ETAT.periode, ETAT.D);
     m.innerHTML = rendreBord(s, pills); compteurs(); animerBarres();
-    requestAnimationFrame(() => requestAnimationFrame(() => { const c = $('#anneau-p'); if (c) c.style.strokeDashoffset = c.dataset.cible; }));
+    requestAnimationFrame(() => requestAnimationFrame(() => { const c = $('#anneau-p'); if (c){ c.style.strokeDashoffset = c.dataset.cible; c.closest('svg').classList.add('plein'); } }));
   } catch(e){ m.innerHTML = entete('Tableau de bord', '', pills) + `<div class="carte"><div class="msg err">${esc(e.message)}</div></div>`; }
 }
 
@@ -996,18 +997,20 @@ function courbe(serie, liste){
   const x = i => n === 1 ? W / 2 : i * W / (n - 1), y = v => H - 12 - v / max * (H - 30);
   const pts = serie.map((v, i) => [x(i), y(v)]);
   const ligne = pts.map((p, i) => (i ? 'L' : 'M') + p[0].toFixed(1) + ' ' + p[1].toFixed(1)).join(' ');
-  return `<svg viewBox="0 0 ${W} ${H}" width="100%" height="${H}" preserveAspectRatio="none" role="img" aria-label="Recettes jour par jour, maximum ${fcfa(max)}">
+  const im = serie.indexOf(max), pm = pts[Math.max(0, im)] || [0, 0];
+  return `<div style="position:relative"><svg class="courbe" viewBox="0 0 ${W} ${H}" width="100%" height="${H}" preserveAspectRatio="none" role="img" aria-label="Recettes jour par jour, maximum ${fcfa(max)}">
     <defs><linearGradient id="gr" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="var(--or)" stop-opacity=".45"/><stop offset="1" stop-color="var(--or)" stop-opacity="0"/></linearGradient></defs>
     ${[0.25,0.5,0.75].map(k => `<line x1="0" x2="${W}" y1="${(H - 12 - k * (H - 30)).toFixed(1)}" y2="${(H - 12 - k * (H - 30)).toFixed(1)}" stroke="var(--bord)" stroke-width="1"/>`).join('')}
-    <path d="${ligne} L${W} ${H} L0 ${H} Z" fill="url(#gr)"/><path d="${ligne}" fill="none" stroke="var(--or)" stroke-width="2.5" stroke-linejoin="round" vector-effect="non-scaling-stroke"/></svg>
-    <div class="ligne" style="justify-content:space-between" ><span class="discret">${dateFr(liste[0])}</span><span class="discret">plus haut : ${fcfa(max)}</span><span class="discret">${dateFr(liste[liste.length - 1])}</span></div>`;
+    <clipPath id="cv"><rect class="rideau" x="0" y="0" width="${W}" height="${H}"/></clipPath><g clip-path="url(#cv)"><path d="${ligne} L${W} ${H} L0 ${H} Z" fill="url(#gr)"/><path d="${ligne}" fill="none" stroke="var(--or)" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round" vector-effect="non-scaling-stroke"/></g></svg>
+    ${im >= 0 && max > 1 ? `<span class="pic-point" style="left:${(pm[0] / W * 100).toFixed(2)}%;top:${pm[1].toFixed(1)}px" title="Meilleur jour : ${dateFr(liste[im])}, ${fcfa(max)}"></span>` : ''}</div>
+    <div class="ligne" style="justify-content:space-between" ><span class="discret">${dateFr(liste[0])}</span><span class="discret">meilleur jour : ${im >= 0 && max > 1 ? dateFr(liste[im]) + ', ' : ''}${fcfa(max)}</span><span class="discret">${dateFr(liste[liste.length - 1])}</span></div>`;
 }
 
 function carteChaleur(s){
   const n = s.liste.length;
   let h = `<div class="defile"><div class="heat" style="grid-template-columns:44px repeat(${n}, minmax(10px,1fr));min-width:${Math.max(300, n * 14 + 50)}px">`;
   h += '<span></span>' + s.liste.map((j, i) => `<span class="t" style="text-align:center">${i % 5 === 0 || i === n - 1 ? j.slice(8) : ''}</span>`).join('');
-  s.carte.forEach(c => { h += `<span class="t">${esc(c.code)}</span>` + c.cases.map((v, i) => `<span class="c ${v}" title="${esc(c.code)} ${dateFr(s.liste[i])}"></span>`).join(''); });
+  s.carte.forEach(c => { h += `<span class="t">${esc(c.code)}</span>` + c.cases.map((v, i) => `<span class="c ${v}" style="--i:${i}" title="${esc(c.code)} ${dateFr(s.liste[i])}"></span>`).join(''); });
   return h + `</div></div><div class="ligne" style="margin-top:10px"><span class="discret"><span class="badge or">■</span> occupé</span><span class="discret"><span class="badge">□</span> réservé</span></div>`;
 }
 
@@ -1022,8 +1025,8 @@ function rendreBord(s, pills){
   const maxL = Math.max(1, ...s.parLogement.map(p => p.ca)), maxC = Math.max(1, ...s.parCanal.map(c => c.nuits)), maxD = Math.max(1, ...s.parCategorie.map(c => c.montant));
   let h = entete('Tableau de bord', 'Du ' + dateFr(s.debut) + ' au ' + dateFr(s.fin), pills + `<a class="btn" target="_blank" rel="noopener" href="${esc('https://wa.me/?text=' + encodeURIComponent(texteResume(s)))}"><i class="ti ti-brand-whatsapp"></i>Résumé</a>`);
   h += `<div class="deux-col"><div class="carte" style="display:flex;align-items:center;gap:20px">
-      <svg class="anneau" width="132" height="132" viewBox="0 0 132 132" role="img" aria-label="Taux d'occupation ${pct} %"><circle cx="66" cy="66" r="${R}" fill="none" stroke="var(--carte2)" stroke-width="13"/>
-      <circle id="anneau-p" class="p" cx="66" cy="66" r="${R}" fill="none" stroke="var(--or)" stroke-width="13" stroke-linecap="round" stroke-dasharray="${C.toFixed(1)}" stroke-dashoffset="${C.toFixed(1)}" data-cible="${(C * (1 - Math.min(1, s.occupation))).toFixed(1)}" transform="rotate(-90 66 66)"/>
+      <svg class="anneau" width="132" height="132" viewBox="0 0 132 132" role="img" aria-label="Taux d'occupation ${pct} %"><defs><linearGradient id="ag" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="var(--or2)"/><stop offset="1" stop-color="var(--t-ocre)"/></linearGradient><filter id="af" x="-30%" y="-30%" width="160%" height="160%"><feGaussianBlur stdDeviation="5"/></filter></defs><circle cx="66" cy="66" r="${R}" fill="none" stroke="var(--carte2)" stroke-width="13"/><circle class="halo" cx="66" cy="66" r="${R}" fill="none" stroke="url(#ag)" stroke-width="13" filter="url(#af)" stroke-dasharray="${C.toFixed(1)}" stroke-dashoffset="${(C * (1 - Math.min(1, s.occupation))).toFixed(1)}" transform="rotate(-90 66 66)"/>
+      <circle id="anneau-p" class="p" cx="66" cy="66" r="${R}" fill="none" stroke="url(#ag)" stroke-width="13" stroke-linecap="round" stroke-dasharray="${C.toFixed(1)}" stroke-dashoffset="${C.toFixed(1)}" data-cible="${(C * (1 - Math.min(1, s.occupation))).toFixed(1)}" transform="rotate(-90 66 66)"/>
       <text x="66" y="72" text-anchor="middle" fill="var(--texte)" font-size="26" font-weight="600">${pct} %</text></svg>
       <div><div class="discret">Taux d'occupation</div><div class="val" data-compte="${s.nuits}" data-format="nb">${nbFr(s.nuits)}</div><div class="discret">nuits vendues sur ${s.nbLogements * s.jours}</div><div style="margin-top:6px">${variation(s.occupation, P.occupation || 0, true)} <span class="discret">vs période précédente</span></div></div></div>
     <div class="carte"><h3>Alertes (${s.alertes.length})</h3>${s.alertes.length ? s.alertes.slice(0, 8).map(a => `<div class="alerte ${a.niveau}"><i class="ti ${a.niveau === 'haut' ? 'ti-alert-triangle' : 'ti-info-circle'}" aria-hidden="true"></i><span>${esc(a.texte)}</span></div>`).join('') + (s.alertes.length > 8 ? `<div class="discret">et ${s.alertes.length - 8} autre(s)…</div>` : '') : '<p class="discret" style="margin:0"><i class="ti ti-circle-check" style="color:var(--vert)"></i> Aucune alerte.</p>'}</div></div>`;
@@ -1032,8 +1035,8 @@ function rendreBord(s, pills){
   h += `<div class="carte"><h3>Recettes jour par jour</h3>${courbe(s.serie, s.liste)}</div>`;
   h += `<div class="carte"><h3>Occupation des logements</h3>${carteChaleur(s)}</div>`;
   h += `<div class="deux-col"><div class="carte"><h3>Par logement</h3><div class="defile"><table class="tableau serre"><tr><th>Logement</th><th>Nuits</th><th>Taux</th><th class="montant">Recettes</th><th class="montant">Élec./nuit</th></tr>${s.parLogement.map(p => `<tr><td>${esc(p.code)}</td><td>${p.nuits}</td><td>${Math.round(p.taux * 100)} %</td><td class="montant">${fcfa(p.ca)}</td><td class="montant">${p.elecParNuit ? fcfa(p.elecParNuit) : '—'}</td></tr>`).join('')}</table></div></div>
-    <div class="carte"><h3>D'où viennent les clients</h3>${s.parCanal.length ? s.parCanal.map(c => barre(c.canal, c.nuits, maxC, c.nuits + ' nuits')).join('') : '<p class="discret">Pas encore de données.</p>'}
-    <h3 style="margin-top:16px">Dépenses par catégorie</h3>${s.parCategorie.length ? s.parCategorie.map(c => barre(c.categorie, c.montant, maxD)).join('') : '<p class="discret">Aucune dépense.</p>'}</div></div>`;
+    <div class="carte"><h3>D'où viennent les clients</h3>${s.parCanal.length ? '<div class="barres t-bleu">' + s.parCanal.map(c => barre(c.canal, c.nuits, maxC, c.nuits + ' nuits')).join('') + '</div>' : '<p class="discret">Pas encore de données.</p>'}
+    <h3 style="margin-top:16px">Dépenses par catégorie</h3>${s.parCategorie.length ? '<div class="barres t-bordeaux">' + s.parCategorie.map(c => barre(c.categorie, c.montant, maxD)).join('') + '</div>' : '<p class="discret">Aucune dépense.</p>'}</div></div>`;
   return h;
 }
 
