@@ -1,7 +1,7 @@
 /* Résidence Lauviah — service de l'application installable.
    L'interface et les photos sont gardées sur l'appareil (ouverture instantanée, même avec un réseau faible).
    Les données passent toujours par le serveur Google : elles ne sont jamais mises en cache ici. */
-const VERSION = 'lauviah-e3df69644e';
+const VERSION = 'lauviah-a21d46207a';
 const BASE = ['./', 'index.html', 'app.css', 'icones.css', 'app.js', 'manifest.webmanifest', 'notice.html',
   'icons/icon-192.png', 'icons/favicon-64.png', 'photos/facade.webp', 'photos/cs_gris_salon.webp', 'photos/st_ocre_lit.webp'];
 

@@ -112,7 +112,7 @@ function vueConnexion(msg){
     <div style="text-align:center;margin-bottom:22px"><div class="marque grand">LAUVIAH<small>RÉSIDENCE</small></div><div class="slogan">CONFORT • MODERNITÉ • SÉRÉNITÉ</div></div>
     <h2 style="margin:0">Connexion</h2><div class="discret">Espace de gestion de la résidence</div><div id="m"></div>
     <label for="lg">Identifiant</label><input id="lg" autocomplete="username" autocapitalize="off" spellcheck="false" value="${esc(lireStock('lauviah_login') || '')}">
-    <label for="mp">Mot de passe</label><div class="champ-oeil"><input id="mp" type="password" autocomplete="current-password"><button type="button" class="oeil" data-act="oeil" data-id="mp" aria-label="Afficher le mot de passe"><i class="ti ti-eye"></i></button></div>
+    <label for="mp">Code (4 chiffres)</label><div class="champ-oeil"><input id="mp" class="code4" type="password" inputmode="numeric" pattern="[0-9]*" maxlength="4" autocomplete="current-password"><button type="button" class="oeil" data-act="oeil" data-id="mp" aria-label="Afficher le code"><i class="ti ti-eye"></i></button></div>
     <button class="btn or large" id="bc">Se connecter</button>
     <div style="text-align:center;margin-top:16px">${choixTheme()}</div>
     <div style="text-align:center;margin-top:8px">${estInstallee() ? '' : '<button class="lien-discret" data-act="installer">Installer l\'application</button> · '}<a class="lien-discret" href="notice.html" target="_blank" rel="noopener">Notice d'utilisation</a></div></div></div>`;
@@ -129,26 +129,29 @@ function vueConnexion(msg){
   };
   $('#bc').onclick = go;
   $('#mp').onkeydown = e => { if (e.key === 'Enter') go(); };
+  $('#mp').oninput = () => { $('#mp').value = $('#mp').value.replace(/\D/g, '').slice(0, 4); if ($('#mp').value.length === 4 && $('#lg').value.trim() && !$('#bc').disabled) go(); };
 }
 
-function forceMdp(p){
-  let s = 0; if (p.length >= 8) s++; if (/[A-Z]/.test(p)) s++; if (/\d/.test(p)) s++; if (/[^A-Za-z0-9]/.test(p) || p.length >= 12) s++;
-  return [['', 'var(--bord2)'],['Faible','var(--rouge)'],['Moyen','#e0913a'],['Bon','var(--or)'],['Fort','var(--vert)']][s].concat([s]);
+/* Codes à 4 chiffres : mêmes règles que le serveur, pour répondre tout de suite. */
+function codeFaible(c){
+  if (!/^\d{4}$/.test(c)) return 'Le code doit avoir exactement 4 chiffres.';
+  if (/^(\d)\1{3}$/.test(c) || '0123456789'.includes(c) || '9876543210'.includes(c) || /^(\d\d)\1$/.test(c) || /^(19|20)\d\d$/.test(c)) return 'Code trop simple : évitez 0000, 1111, 1234, 1212 ou une année.';
+  return '';
 }
-
 function vueMotDePasse(force){
-  modal(`<h2>${force ? 'Choisissez votre mot de passe' : 'Changer mon mot de passe'}</h2>
-    ${force ? '<p class="discret">Première connexion : remplacez le mot de passe provisoire.</p>' : ''}<div id="m"></div>
-    ${force && ETAT.mdpConnexion ? '' : '<label for="p0">Mot de passe actuel</label><input id="p0" type="password">'}
-    <label for="p1">Nouveau mot de passe</label><input id="p1" type="password">
-    <div class="force"><span id="fb"></span></div><div class="discret" id="fl" style="margin-top:4px">Au moins 8 caractères, dont 1 majuscule et 1 chiffre.</div>
-    <label for="p2">Confirmer le nouveau mot de passe</label><input id="p2" type="password">
+  const champ = (id, label) => `<label for="${id}">${label}</label><input id="${id}" class="code4" type="password" inputmode="numeric" pattern="[0-9]*" maxlength="4" autocomplete="${id === 'p0' ? 'current-password' : 'new-password'}">`;
+  modal(`<h2>${force ? 'Choisissez votre code' : 'Changer mon code'}</h2>
+    ${force ? '<p class="discret">Première connexion : remplacez le code provisoire par un code à 4 chiffres que vous seul connaissez.</p>' : ''}<div id="m"></div>
+    ${force && ETAT.mdpConnexion ? '' : champ('p0', 'Code actuel')}
+    ${champ('p1', 'Nouveau code (4 chiffres)')}<div class="discret" style="margin-top:4px">Pas de code trop simple (0000, 1111, 1234, 1212, une année…). Ne le donnez à personne.</div>
+    ${champ('p2', 'Confirmer le nouveau code')}
     <div class="ligne droite" style="margin-top:16px">${force ? '' : '<button class="btn fantome" data-act="fermer">Annuler</button>'}<button class="btn or" id="pok">Valider</button></div>`, !force);
-  $('#p1').oninput = () => { const f = forceMdp($('#p1').value); $('#fb').style.width = (f[2]*25)+'%'; $('#fb').style.background = f[1]; $('#fl').textContent = f[0] ? 'Force : ' + f[0] : 'Au moins 8 caractères, dont 1 majuscule et 1 chiffre.'; };
+  document.querySelectorAll('#modal .code4').forEach(i => { i.oninput = () => { i.value = i.value.replace(/\D/g, '').slice(0, 4); }; });
   $('#pok').onclick = async () => {
-    const ancien = $('#p0') ? $('#p0').value : ETAT.mdpConnexion;
-    if ($('#p1').value !== $('#p2').value) return message('#m', 'Les deux mots de passe ne sont pas identiques.', 'err');
-    try { await appel('changerMotDePasse', ETAT.jeton, ancien, $('#p1').value); ETAT.mdpConnexion = ''; fermer(); if (force) demarrer(true); else succes('Mot de passe changé.'); }
+    const ancien = $('#p0') ? $('#p0').value : ETAT.mdpConnexion, n = $('#p1').value;
+    const faible = codeFaible(n); if (faible) return message('#m', faible, 'err');
+    if (n !== $('#p2').value) return message('#m', 'Les deux codes ne sont pas identiques.', 'err');
+    try { await appel('changerMotDePasse', ETAT.jeton, ancien, n); ETAT.mdpConnexion = ''; fermer(); if (force) demarrer(true); else succes('Code changé. Vos autres appareils sont déconnectés.'); }
     catch(e){ message('#m', e.message, 'err'); }
   };
 }
@@ -1040,7 +1043,7 @@ function vueMoi(){
       <div class="ligne" style="margin-top:8px"><button class="btn petit" data-act="photoMoi"><i class="ti ti-camera"></i>${u.photo ? 'Changer ma photo' : 'Ajouter ma photo'}</button>${u.photo ? '<button class="btn fantome petit" data-act="retirerPhoto">Retirer</button>' : ''}</div></div></div>
     <label>Thème</label>${choixTheme()}
     <div class="ligne" style="margin-top:16px">${estInstallee() ? '' : '<button class="btn" data-act="installer"><i class="ti ti-download"></i>Installer l\'application</button>'}<a class="btn fantome" href="notice.html" target="_blank" rel="noopener"><i class="ti ti-book"></i>Notice d'utilisation</a></div>
-    <div class="ligne" style="margin-top:10px"><button class="btn" data-act="mdp"><i class="ti ti-key"></i>Changer mon mot de passe</button><button class="btn rouge" data-act="deco"><i class="ti ti-logout"></i>Déconnexion</button></div>`);
+    <div class="ligne" style="margin-top:10px"><button class="btn" data-act="mdp"><i class="ti ti-key"></i>Changer mon code</button><button class="btn rouge" data-act="deco"><i class="ti ti-logout"></i>Déconnexion</button></div>`);
 }
 
 /* Photo de profil : recadrée en carré et réduite sur l'appareil avant l'envoi (≈ 10 Ko). */
@@ -1110,7 +1113,7 @@ async function partagerPhoto(f){
   } catch(e){ if (e && e.name !== 'AbortError') alerte('Envoi impossible : ' + e.message); }
 }
 /* ───── Équipe : comptes et historique des connexions (administrateur et propriétaire) ───── */
-const ETATS_COMPTE = c => c.actif === 'NON' ? '<span class="badge rouge">Désactivé</span>' : c.doit_changer === 'OUI' ? '<span class="badge or">Mot de passe provisoire</span>' : '<span class="badge vert">Actif</span>';
+const ETATS_COMPTE = c => c.actif === 'BLOQUÉ' ? '<span class="badge rouge">Bloqué : donner un nouveau code</span>' : c.actif === 'NON' ? '<span class="badge rouge">Désactivé</span>' : c.doit_changer === 'OUI' ? '<span class="badge or">Code provisoire</span>' : '<span class="badge vert">Actif</span>';
 function ongletsEquipe(o){ return `<div class="pilules"><button data-act="ongletEquipe" data-id="comptes" class="${o === 'comptes' ? 'on' : ''}">Comptes</button><button data-act="ongletEquipe" data-id="connexions" class="${o === 'connexions' ? 'on' : ''}">Connexions</button></div>`; }
 async function vComptes(m){
   const o = ETAT.ongletEquipe || 'comptes';
@@ -1127,8 +1130,8 @@ function rendreComptes(L){
   const tri = L.slice().sort((a, b) => (a.actif === 'NON') - (b.actif === 'NON') || Object.keys(POSTES).indexOf(a.role) - Object.keys(POSTES).indexOf(b.role));
   return `<div class="equipe">${tri.map(c => `<div class="membre ${c.actif === 'NON' ? 'inactif' : ''}"><div class="haut">${avatar(c, 'moyen')}<div style="min-width:0"><b>${esc(c.nom)}</b>${c.login === moi.login ? ' <span class="discret">(vous)</span>' : ''}<div class="discret">${esc(c.login)} · ${esc(POSTES[c.role] || c.role)}</div><div style="margin-top:4px">${ETATS_COMPTE(c)}</div></div></div>
     <div class="discret">${c.derniere_connexion ? 'Dernière connexion : ' + dateFr(c.derniere_connexion) + ' à ' + esc(c.derniere_connexion.slice(11)) : 'Jamais connecté'}</div>
-    <div class="ligne"><button class="btn petit" data-act="modifierCompte" data-id="${esc(c.login)}"><i class="ti ti-pencil"></i>Modifier</button><button class="btn petit" data-act="photoCompte" data-id="${esc(c.login)}"><i class="ti ti-camera"></i>Photo</button>${c.login === moi.login ? '' : `<button class="btn petit" data-act="reset" data-id="${esc(c.login)}"><i class="ti ti-key"></i>Mot de passe</button><button class="btn rouge petit" data-act="supprimerCompte" data-id="${esc(c.login)}" aria-label="Supprimer le compte"><i class="ti ti-trash"></i></button>`}</div></div>`).join('')}</div>
-    <div class="carte" style="margin-top:14px"><p class="discret" style="margin:0">Nouvel employé : créez son compte, puis donnez-lui le mot de passe provisoire. Il choisit son propre mot de passe à la première connexion. S'il quitte la résidence, supprimez son compte : son historique est conservé.</p>
+    <div class="ligne"><button class="btn petit" data-act="modifierCompte" data-id="${esc(c.login)}"><i class="ti ti-pencil"></i>Modifier</button><button class="btn petit" data-act="photoCompte" data-id="${esc(c.login)}"><i class="ti ti-camera"></i>Photo</button>${c.login === moi.login ? '' : `<button class="btn petit" data-act="reset" data-id="${esc(c.login)}"><i class="ti ti-key"></i>Nouveau code</button><button class="btn rouge petit" data-act="supprimerCompte" data-id="${esc(c.login)}" aria-label="Supprimer le compte"><i class="ti ti-trash"></i></button>`}</div></div>`).join('')}</div>
+    <div class="carte" style="margin-top:14px"><p class="discret" style="margin:0">Nouvel employé : créez son compte, puis donnez-lui le code provisoire. Il choisit son propre code à 4 chiffres à la première connexion. S'il quitte la résidence, supprimez son compte : son historique est conservé.</p>
       <div class="ligne" style="margin-top:10px"><button class="btn petit fantome" data-act="actualiser"><i class="ti ti-refresh"></i>Relire la feuille Google</button><span class="discret">à utiliser seulement si quelqu'un a modifié la feuille à la main</span></div></div>`;
 }
 function rendreConnexions(L){
@@ -1145,7 +1148,7 @@ function formNouveauCompte(){
     <label for="n-nom">Nom complet</label><input id="n-nom" placeholder="ex. : Aïcha Dossou">
     <div class="deux"><div><label for="n-log">Identifiant de connexion</label><input id="n-log" autocapitalize="off" spellcheck="false" placeholder="ex. : aicha"></div>
     <div><label for="n-role">Poste</label><select id="n-role">${optionsPostes('receptionniste')}</select></div></div>
-    <p class="discret">Un mot de passe provisoire sera créé et affiché une seule fois.</p>
+    <p class="discret">Un code provisoire à 4 chiffres sera créé et affiché une seule fois.</p>
     <div class="ligne droite"><button class="btn fantome" data-act="fermer">Fermer</button><button class="btn or" id="n-ok">Créer le compte</button></div>`);
   let touche = false;
   $('#n-log').oninput = () => { touche = true; };
@@ -1158,9 +1161,9 @@ function formNouveauCompte(){
 }
 function afficherMdp(login, mdp, nom, nouveau){
   const lien = location.origin + location.pathname.replace(/index\.html$/, '');
-  const texte = 'Bonjour ' + prenom(nom || login) + ', voici ton accès à l\'application de la Résidence Lauviah :\n' + lien + '\nIdentifiant : ' + login + '\nMot de passe provisoire : ' + mdp + '\nÀ la première connexion, tu choisiras ton propre mot de passe. Garde-le secret.';
-  modal(`<h2>${nouveau ? 'Compte créé' : 'Nouveau mot de passe provisoire'}</h2><p>Identifiant : <b>${esc(login)}</b></p><div class="mdp-affiche">${esc(mdp)}</div>
-    <p class="discret">Il ne sera plus affiché. Donnez-le en main propre ou par message privé. La personne choisira son propre mot de passe à la connexion.</p>
+  const texte = 'Bonjour ' + prenom(nom || login) + ', voici ton accès à l\'application de la Résidence Lauviah :\n' + lien + '\nIdentifiant : ' + login + '\nCode provisoire : ' + mdp + '\nÀ la première connexion, tu choisiras ton propre code à 4 chiffres. Garde-le secret.';
+  modal(`<h2>${nouveau ? 'Compte créé' : 'Nouveau code provisoire'}</h2><p>Identifiant : <b>${esc(login)}</b></p><div class="mdp-affiche">${esc(mdp)}</div>
+    <p class="discret">Il ne sera plus affiché. Donnez-le en main propre ou par message privé. La personne choisira son propre code à la connexion.</p>
     <div class="ligne droite"><button class="btn" id="cp"><i class="ti ti-copy"></i>Copier</button><a class="btn" target="_blank" rel="noopener" href="${esc('https://wa.me/?text=' + encodeURIComponent(texte))}"><i class="ti ti-brand-whatsapp"></i>WhatsApp</a><button class="btn or" data-act="fermer">J'ai noté</button></div>`, false);
   $('#cp').onclick = () => { navigator.clipboard.writeText(texte).then(() => { $('#cp').innerHTML = '<i class="ti ti-check"></i>Copié'; }).catch(() => {}); };
 }
@@ -1178,7 +1181,7 @@ function formModifierCompte(login){
 }
 function resetMdp(login){
   const c = (ETAT.cache.comptes || []).find(x => x.login === login) || {nom: login};
-  modal(`<h2>Nouveau mot de passe pour ${esc(c.nom)} ?</h2><div id="m"></div><p>Un mot de passe provisoire sera créé. L'ancien ne marchera plus et la personne devra en choisir un nouveau à sa prochaine connexion.</p>
+  modal(`<h2>Nouveau code pour ${esc(c.nom)} ?</h2><div id="m"></div><p>Un code provisoire sera créé (cela débloque aussi le compte). L'ancien code ne marchera plus, la personne est déconnectée partout et choisira un nouveau code à sa prochaine connexion.</p>
     <div class="ligne droite"><button class="btn fantome" data-act="fermer">Fermer</button><button class="btn or" id="r-ok">Créer</button></div>`);
   $('#r-ok').onclick = async () => { try { const mdp = await appel('reinitialiserMotDePasse', ETAT.jeton, login); delete ETAT.cache.comptes; afficherMdp(login, mdp, c.nom, false); afficher(true); } catch(e){ message('#m', e.message, 'err'); } };
 }

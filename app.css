@@ -141,3 +141,4 @@ body.occupe::before{content:'';position:fixed;top:0;left:0;right:0;height:3px;z-
 .btn.charge{position:relative;color:transparent!important}.btn.charge::after{content:'';position:absolute;width:16px;height:16px;border:2px solid currentColor;border-color:var(--texte) transparent var(--texte) transparent;border-radius:50%;animation:tourne .7s linear infinite}
 .btn.or.charge::after{border-color:var(--sur-or) transparent var(--sur-or) transparent}
 @keyframes tourne{to{transform:rotate(360deg)}}
+.code4{font-size:26px;letter-spacing:.6em;text-align:center;font-variant-numeric:tabular-nums}
